@@ -1,0 +1,5 @@
+environment: "development"
+log_level: "info"
+ai:
+  provider: "gemini"
+  model: "gemini-2.5-flash"

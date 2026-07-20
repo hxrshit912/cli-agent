@@ -1,0 +1,13 @@
+# Environment Variables
+.env
+
+# Go workspace
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Binaries
+nova_bin
+bin/
