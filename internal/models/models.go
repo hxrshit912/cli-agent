@@ -1,5 +1,7 @@
 package models
 
+import "strings"
+
 type AIConfig struct {
 	Provider string `mapstructure:"provider"`
 	Model    string `mapstructure:"model"`
@@ -351,10 +353,21 @@ func (r *ActionRegistry) Register(a Action) {
 	r.actions[a.Type] = a
 }
 
-// Get retrieves an action from the registry by its type.
+// Get retrieves an action from the registry by its type (case-insensitive).
 func (r *ActionRegistry) Get(t ActionType) (Action, bool) {
 	a, ok := r.actions[t]
-	return a, ok
+	if ok {
+		return a, true
+	}
+	
+	// Case-insensitive fallback
+	for key, action := range r.actions {
+		if strings.EqualFold(string(key), string(t)) {
+			return action, true
+		}
+	}
+	
+	return Action{}, false
 }
 
 // All returns a map of all registered actions

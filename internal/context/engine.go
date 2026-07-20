@@ -15,9 +15,9 @@ type GitContext struct {
 	RepositoryRoot string `json:"repository_root"`
 	Branch         string `json:"branch"`
 	Remotes        string `json:"remotes"`
-	Modified       int    `json:"modified"`
-	Staged         int    `json:"staged"`
-	Untracked      int    `json:"untracked"`
+	Modified       []string `json:"modified"`
+	Staged         []string `json:"staged"`
+	Untracked      []string `json:"untracked"`
 }
 
 type SystemContext struct {
@@ -97,24 +97,25 @@ func (e *Engine) buildGitContext() GitContext {
 		gitCtx.Remotes = strings.Join(remotes, ", ")
 	}
 
-	// Get status counts
+	// Get status files
 	out, _ = execCommand("git", "status", "--porcelain")
 	lines := strings.Split(out, "\n")
 	for _, line := range lines {
-		if len(line) < 2 {
+		if len(line) < 3 {
 			continue
 		}
 		x := line[0] // Staging area
 		y := line[1] // Working tree
+		file := strings.TrimSpace(line[2:])
 
 		if x == '?' && y == '?' {
-			gitCtx.Untracked++
+			gitCtx.Untracked = append(gitCtx.Untracked, file)
 		} else {
 			if x != ' ' && x != '?' {
-				gitCtx.Staged++
+				gitCtx.Staged = append(gitCtx.Staged, file)
 			}
 			if y != ' ' && y != '?' {
-				gitCtx.Modified++
+				gitCtx.Modified = append(gitCtx.Modified, file)
 			}
 		}
 	}

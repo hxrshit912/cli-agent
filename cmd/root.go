@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"nova/internal/config"
@@ -15,7 +16,12 @@ var rootCmd = &cobra.Command{
 	Long:  `Nova helps you manage your Git and GitHub workflows directly from the terminal using AI.`,
 	Run: func(cmd *cobra.Command, args []string) {
 		uiManager := ui.NewManager()
-		uiManager.StartShell()
+		if len(args) > 0 {
+			input := strings.Join(args, " ")
+			uiManager.ExecuteOneShot(input)
+		} else {
+			uiManager.StartShell()
+		}
 	},
 }
 

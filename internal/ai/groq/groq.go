@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -145,12 +146,14 @@ func (p *Provider) UpdateState(ctx context.Context, state string, history string
 
 		content := apiResp.Choices[0].Message.Content
 
-		// Clean up potential markdown formatting
-		content = strings.TrimSpace(content)
-		content = strings.TrimPrefix(content, "```json")
-		content = strings.TrimPrefix(content, "```")
-		content = strings.TrimSuffix(content, "```")
-		content = strings.TrimSpace(content)
+		// Use regex to extract JSON object in case of markdown or conversational text
+		re := regexp.MustCompile(`(?s)\{.*\}`)
+		match := re.FindString(content)
+		if match != "" {
+			content = match
+		} else {
+			content = strings.TrimSpace(content)
+		}
 
 		var nluResp aimodels.StateUpdate
 		if err := json.Unmarshal([]byte(content), &nluResp); err != nil {

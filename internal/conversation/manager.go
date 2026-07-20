@@ -83,18 +83,32 @@ func (m *Manager) ProcessMessage(ctx context.Context, input string) (string, []*
 	m.addMessage("assistant", update.Response)
 
 	// Process any actions the AI attached
-	reqs := m.processActions(update.Actions)
+	reqs, missingPrompts := m.processActions(update.Actions)
 
-	return update.Response, reqs
+	finalResponse := update.Response
+	for _, mp := range missingPrompts {
+		if finalResponse != "" {
+			finalResponse += "\n\n"
+		}
+		finalResponse += mp
+	}
+
+	// Update the history with the actual final response shown to the user
+	if len(m.history) > 0 && m.history[len(m.history)-1].Role == "assistant" {
+		m.history[len(m.history)-1].Content = finalResponse
+	}
+
+	return finalResponse, reqs
 }
 
 // processActions merges AI-extracted actions into state and returns any that are ready to execute.
-func (m *Manager) processActions(actions []aimodels.ActionUpdate) []*models.ActionRequest {
+func (m *Manager) processActions(actions []aimodels.ActionUpdate) ([]*models.ActionRequest, []string) {
 	if len(actions) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	var ready []*models.ActionRequest
+	var missingPrompts []string
 
 	for _, action := range actions {
 		// Handle Cancel
@@ -153,11 +167,18 @@ func (m *Manager) processActions(actions []aimodels.ActionUpdate) []*models.Acti
 			})
 			m.log.Debug("Action ready: %s %v", m.state.PendingAction.Intent, m.state.PendingAction.Parameters)
 			m.state.PendingAction = PendingAction{Parameters: make(map[string]string), Missing: make([]string, 0)}
+		} else {
+			// Missing params → ask for them explicitly
+			firstMissing := m.state.PendingAction.Missing[0]
+			promptText := regAction.Prompts[firstMissing]
+			if promptText == "" {
+				promptText = fmt.Sprintf("What should the %s be?", firstMissing)
+			}
+			missingPrompts = append(missingPrompts, promptText)
 		}
-		// If missing params → do nothing here. The AI's response already asked for them.
 	}
 
-	return ready
+	return ready, missingPrompts
 }
 
 func (m *Manager) clearState() {

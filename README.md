@@ -25,9 +25,42 @@ Nova follows Clean Architecture and SOLID principles, ensuring it remains easy t
 - `docs/`: Project documentation.
 - `tests/`: End-to-end and integration tests.
 
-## Development
+## Installation
 
-1. Ensure Go is installed.
-2. Clone the repository.
-3. Run `go mod tidy` to download dependencies.
-4. Run `go run main.go` to start the application.
+To build and install Nova globally so it can be run from any directory:
+
+1. Clone the repository and navigate into it:
+   ```bash
+   git clone https://github.com/your-username/nova.git
+   cd nova
+   ```
+2. Build the executable:
+   ```bash
+   go build -o nova main.go
+   ```
+3. Move the executable to your system's `PATH` (requires `sudo` on Linux/macOS):
+   ```bash
+   sudo mv nova /usr/local/bin/
+   ```
+4. Verify the installation:
+   ```bash
+   which nova
+   # Should output: /usr/local/bin/nova
+   ```
+
+## Usage
+
+Nova supports two primary modes of interaction. The same AI execution engine powers both modes, ensuring a consistent experience.
+
+### 1. Interactive Mode (REPL)
+Launch Nova's chatbot interface to hold multi-turn conversations and execute multiple actions in a persistent session.
+```bash
+nova
+```
+
+### 2. One-Shot CLI Mode
+Execute a single command or ask a single question directly from your terminal, without entering the REPL.
+```bash
+nova commit my changes
+nova check git status
+```

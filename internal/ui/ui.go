@@ -39,6 +39,12 @@ func NewManager() *Manager {
 	}
 }
 
+// ExecuteOneShot processes a single input string and exits.
+func (m *Manager) ExecuteOneShot(input string) {
+	scanner := bufio.NewScanner(os.Stdin)
+	m.handleInput(input, scanner)
+}
+
 // StartShell begins the interactive REPL for Nova.
 func (m *Manager) StartShell() {
 	fmt.Println("🚀 Nova AI Terminal Ready")
@@ -57,22 +63,32 @@ func (m *Manager) StartShell() {
 			continue
 		}
 
-		ctx := context.Background()
-		response, reqs := m.convMgr.ProcessMessage(ctx, input)
+		m.handleInput(input, scanner)
+	}
+}
 
-		if response != "" {
-			fmt.Println(response)
-		}
+// handleInput passes the user input to the conversation manager and executes resulting actions.
+func (m *Manager) handleInput(input string, scanner *bufio.Scanner) {
+	ctx := context.Background()
+	response, reqs := m.convMgr.ProcessMessage(ctx, input)
 
-		// Execute all ready actions in order
-		for _, req := range reqs {
-			m.executeAction(scanner, req)
+	// If no actions are ready to execute (e.g. normal conversation or asking for missing args), print the AI's response.
+	// We do NOT print raw LLM responses when an action is being executed.
+	if len(reqs) == 0 && response != "" {
+		fmt.Println(response)
+	}
+
+	// Execute all ready actions in order
+	for _, req := range reqs {
+		summary := m.executeAction(scanner, req)
+		if summary != "" {
+			fmt.Println(summary)
 		}
 	}
 }
 
-// executeAction validates and runs a single action request.
-func (m *Manager) executeAction(scanner *bufio.Scanner, req *models.ActionRequest) {
+// executeAction validates and runs a single action request and returns a formatted CLI summary.
+func (m *Manager) executeAction(scanner *bufio.Scanner, req *models.ActionRequest) string {
 	// Safety check for destructive actions
 	needsConfirm, msg := m.validator.NeedsConfirmation(req.Action.Type, req.Args)
 	if needsConfirm {
@@ -81,20 +97,34 @@ func (m *Manager) executeAction(scanner *bufio.Scanner, req *models.ActionReques
 		if scanner.Scan() {
 			confirmInput := strings.TrimSpace(strings.ToLower(scanner.Text()))
 			if confirmInput == "n" || confirmInput == "no" {
-				fmt.Println("Aborted.")
-				return
+				return "✗ Action aborted by user."
 			}
 			// "y", "yes", or just pressing Enter all confirm
 		} else {
-			return
+			return "✗ Action aborted by user."
 		}
 	}
 
-	fmt.Printf("Executing: %s\n", req.Action.Description)
 	output, err := m.exec.Execute(req)
 	if err != nil {
-		fmt.Println("Error:", err)
-	} else if output != "" {
-		fmt.Println(output)
+		return fmt.Sprintf("✗ Failed: %v", err)
+	}
+
+	// Format professional CLI output
+	switch req.Action.Type {
+	case models.ActionTypeCommit:
+		return "✓ Commit successful."
+	case models.ActionTypePush, models.ActionTypeForcePush:
+		return "✓ Pushed to remote."
+	case models.ActionTypePull:
+		return "✓ Pulled latest changes."
+	case models.ActionTypeAdd:
+		return "✓ Files staged."
+	case models.ActionTypeStatus, models.ActionTypeHistory, models.ActionTypeDiff, models.ActionTypeListBranches, models.ActionTypeStashList, models.ActionTypeRemoteShow:
+		// Read-only commands: output their raw result
+		return output
+	default:
+		// Generic success fallback using the action description
+		return fmt.Sprintf("✓ %s.", req.Action.Description)
 	}
 }
