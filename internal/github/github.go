@@ -17,7 +17,7 @@ type GHError struct {
 }
 
 func (e *GHError) Error() string {
-	return fmt.Sprintf("gh command '%s' failed: %v\nStderr: %s", e.Command, e.Err, e.Stderr)
+	return fmt.Sprintf("gh command '%s' failed: %v\nStdout: %s\nStderr: %s", e.Command, e.Err, e.Stdout, e.Stderr)
 }
 
 // Repo represents a GitHub repository

@@ -15,7 +15,7 @@ type GitError struct {
 }
 
 func (e *GitError) Error() string {
-	return fmt.Sprintf("git command '%s' failed: %v\nStderr: %s", e.Command, e.Err, e.Stderr)
+	return fmt.Sprintf("git command '%s' failed: %v\nStdout: %s\nStderr: %s", e.Command, e.Err, e.Stdout, e.Stderr)
 }
 
 // Service provides an interface to interact with the local Git CLI.
