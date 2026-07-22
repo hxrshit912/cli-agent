@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 
 	"nova/internal/llm"
@@ -81,8 +82,10 @@ type chatResponse struct {
 }
 
 type apiError struct {
-	Message string `json:"message"`
-	Type    string `json:"type"`
+	Message          string `json:"message"`
+	Type             string `json:"type"`
+	Code             string `json:"code,omitempty"`
+	FailedGeneration string `json:"failed_generation,omitempty"`
 }
 
 type chatChoice struct {
@@ -194,6 +197,20 @@ func (p *Provider) Chat(ctx context.Context, messages []llm.Message, toolDefs []
 		}
 
 		if resp.StatusCode != 200 {
+			var errResp struct {
+				Error *apiError `json:"error"`
+			}
+			if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error != nil {
+				if errResp.Error.Code == "tool_use_failed" && errResp.Error.FailedGeneration != "" {
+					p.log.Debug("Attempting to recover from Groq tool_use_failed bug...")
+					if parsedMsg, parseErr := parseFailedGeneration(errResp.Error.FailedGeneration); parseErr == nil {
+						p.log.Debug("Successfully recovered tool call from failed_generation")
+						return parsedMsg, nil
+					} else {
+						p.log.Debug("Failed to parse failed_generation: %v", parseErr)
+					}
+				}
+			}
 			return nil, fmt.Errorf("groq API error (%d): %s", resp.StatusCode, string(body))
 		}
 
@@ -244,4 +261,46 @@ func (p *Provider) Chat(ctx context.Context, messages []llm.Message, toolDefs []
 	}
 
 	return nil, fmt.Errorf("groq API failed after %d retries", maxRetries)
+}
+
+func parseFailedGeneration(fg string) (*llm.Message, error) {
+	startIdx := strings.Index(fg, "<function=")
+	if startIdx == -1 {
+		return nil, fmt.Errorf("no function tag found")
+	}
+	
+	endIdx := strings.LastIndex(fg, "</function>")
+	if endIdx == -1 {
+		return nil, fmt.Errorf("no closing function tag found")
+	}
+	
+	inner := fg[startIdx+len("<function=") : endIdx]
+	
+	braceIdx := strings.Index(inner, "{")
+	if braceIdx == -1 {
+		return nil, fmt.Errorf("no JSON object found")
+	}
+	
+	namePart := inner[:braceIdx]
+	name := strings.TrimRight(namePart, ">")
+	
+	jsonStr := inner[braceIdx:]
+	
+	var args map[string]any
+	if err := json.Unmarshal([]byte(jsonStr), &args); err != nil {
+		return nil, fmt.Errorf("failed to parse JSON args: %w", err)
+	}
+	
+	fakeID := fmt.Sprintf("call_recovered_%d", time.Now().UnixNano())
+	
+	return &llm.Message{
+		Role: llm.RoleAssistant,
+		ToolCalls: []llm.ToolCall{
+			{
+				ID:        fakeID,
+				Name:      name,
+				Arguments: args,
+			},
+		},
+	}, nil
 }
