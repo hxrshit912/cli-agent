@@ -201,6 +201,7 @@ func (p *Provider) Chat(ctx context.Context, messages []llm.Message, toolDefs []
 				Error *apiError `json:"error"`
 			}
 			if err := json.Unmarshal(body, &errResp); err == nil && errResp.Error != nil {
+				// Handle specific LLaMA 3 tool calling formatting errors on Groq
 				if errResp.Error.Code == "tool_use_failed" && errResp.Error.FailedGeneration != "" {
 					p.log.Debug("Attempting to recover from Groq tool_use_failed bug...")
 					if parsedMsg, parseErr := parseFailedGeneration(errResp.Error.FailedGeneration); parseErr == nil {
@@ -208,6 +209,16 @@ func (p *Provider) Chat(ctx context.Context, messages []llm.Message, toolDefs []
 						return parsedMsg, nil
 					} else {
 						p.log.Debug("Failed to parse failed_generation: %v", parseErr)
+					}
+				}
+				
+				if strings.Contains(errResp.Error.Message, "tool call validation failed: attempted to call tool") {
+					p.log.Debug("Attempting to recover from Groq tool validation bug...")
+					if parsedMsg, parseErr := parseValidationFailedMessage(errResp.Error.Message); parseErr == nil {
+						p.log.Debug("Successfully recovered tool call from validation error message")
+						return parsedMsg, nil
+					} else {
+						p.log.Debug("Failed to parse validation error message: %v", parseErr)
 					}
 				}
 			}
@@ -275,16 +286,38 @@ func parseFailedGeneration(fg string) (*llm.Message, error) {
 	}
 	
 	inner := fg[startIdx+len("<function=") : endIdx]
+	return extractToolCallFromMangledString(inner)
+}
+
+func parseValidationFailedMessage(msg string) (*llm.Message, error) {
+	prefix := "attempted to call tool '"
+	startIdx := strings.Index(msg, prefix)
+	if startIdx == -1 {
+		return nil, fmt.Errorf("could not find start of tool string")
+	}
+	startIdx += len(prefix)
 	
-	braceIdx := strings.Index(inner, "{")
+	endIdx := strings.Index(msg[startIdx:], "'")
+	if endIdx == -1 {
+		return nil, fmt.Errorf("could not find end of tool string")
+	}
+	
+	toolStr := msg[startIdx : startIdx+endIdx]
+	return extractToolCallFromMangledString(toolStr)
+}
+
+func extractToolCallFromMangledString(mangled string) (*llm.Message, error) {
+	braceIdx := strings.Index(mangled, "{")
 	if braceIdx == -1 {
 		return nil, fmt.Errorf("no JSON object found")
 	}
 	
-	namePart := inner[:braceIdx]
+	namePart := mangled[:braceIdx]
 	name := strings.TrimRight(namePart, ">")
+	name = strings.TrimSpace(name)
 	
-	jsonStr := inner[braceIdx:]
+	jsonStr := mangled[braceIdx:]
+	jsonStr = strings.TrimRight(strings.TrimSpace(jsonStr), "> \n\r\t")
 	
 	var args map[string]any
 	if err := json.Unmarshal([]byte(jsonStr), &args); err != nil {
