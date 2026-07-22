@@ -1,5 +1,8 @@
 environment: "development"
 log_level: "info"
 ai:
-  provider: "gemini"
-  model: "gemini-2.5-flash"
+  provider: "groq"
+  model: "llama-3.3-70b-versatile"
+agent:
+  max_iterations: 25
+  command_timeout: 30

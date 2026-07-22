@@ -1,0 +1,247 @@
+package groq
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"time"
+
+	"nova/internal/llm"
+	"nova/internal/logger"
+	"nova/internal/tools"
+)
+
+const apiURL = "https://api.groq.com/openai/v1/chat/completions"
+
+// Provider implements llm.Provider using the Groq API (OpenAI-compatible).
+type Provider struct {
+	model  string
+	apiKey string
+	client *http.Client
+	log    *logger.Logger
+}
+
+// New creates a new Groq provider.
+func New(model string) (*Provider, error) {
+	apiKey := os.Getenv("GROQ_API_KEY")
+	if apiKey == "" {
+		return nil, fmt.Errorf("GROQ_API_KEY environment variable is not set")
+	}
+
+	if model == "" {
+		model = "llama-3.3-70b-versatile"
+	}
+
+	return &Provider{
+		model:  model,
+		apiKey: apiKey,
+		client: &http.Client{Timeout: 60 * time.Second},
+		log:    logger.NewLogger(),
+	}, nil
+}
+
+// --- Request types ---
+
+type chatRequest struct {
+	Model       string            `json:"model"`
+	Messages    []requestMessage  `json:"messages"`
+	Tools       []tools.ToolDefinition `json:"tools,omitempty"`
+	ToolChoice  any               `json:"tool_choice,omitempty"`
+	Temperature float32           `json:"temperature"`
+}
+
+type requestMessage struct {
+	Role       string              `json:"role"`
+	Content    string              `json:"content,omitempty"`
+	ToolCalls  []requestToolCall   `json:"tool_calls,omitempty"`
+	ToolCallID string              `json:"tool_call_id,omitempty"`
+	Name       string              `json:"name,omitempty"`
+}
+
+type requestToolCall struct {
+	ID       string                `json:"id"`
+	Type     string                `json:"type"`
+	Function requestToolCallFunc   `json:"function"`
+}
+
+type requestToolCallFunc struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"` // JSON-encoded string
+}
+
+// --- Response types ---
+
+type chatResponse struct {
+	Choices []chatChoice `json:"choices"`
+	Error   *apiError    `json:"error,omitempty"`
+}
+
+type apiError struct {
+	Message string `json:"message"`
+	Type    string `json:"type"`
+}
+
+type chatChoice struct {
+	Message      responseMessage `json:"message"`
+	FinishReason string          `json:"finish_reason"`
+}
+
+type responseMessage struct {
+	Role      string              `json:"role"`
+	Content   *string             `json:"content"`
+	ToolCalls []responseToolCall  `json:"tool_calls,omitempty"`
+}
+
+type responseToolCall struct {
+	ID       string                  `json:"id"`
+	Type     string                  `json:"type"`
+	Function responseToolCallFunc    `json:"function"`
+}
+
+type responseToolCallFunc struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
+}
+
+// Chat implements llm.Provider.
+func (p *Provider) Chat(ctx context.Context, messages []llm.Message, toolDefs []tools.ToolDefinition) (*llm.Message, error) {
+	// Convert internal messages to request format
+	reqMessages := make([]requestMessage, 0, len(messages))
+	for _, msg := range messages {
+		rm := requestMessage{
+			Role:       string(msg.Role),
+			Content:    msg.Content,
+			ToolCallID: msg.ToolCallID,
+			Name:       msg.ToolName,
+		}
+
+		// Convert tool calls for assistant messages
+		if len(msg.ToolCalls) > 0 {
+			rm.ToolCalls = make([]requestToolCall, 0, len(msg.ToolCalls))
+			for _, tc := range msg.ToolCalls {
+				argsBytes, _ := json.Marshal(tc.Arguments)
+				rm.ToolCalls = append(rm.ToolCalls, requestToolCall{
+					ID:   tc.ID,
+					Type: "function",
+					Function: requestToolCallFunc{
+						Name:      tc.Name,
+						Arguments: string(argsBytes),
+					},
+				})
+			}
+		}
+
+		reqMessages = append(reqMessages, rm)
+	}
+
+	reqBody := chatRequest{
+		Model:       p.model,
+		Messages:    reqMessages,
+		Temperature: 0.1,
+	}
+
+	// Only include tools if we have them
+	if len(toolDefs) > 0 {
+		reqBody.Tools = toolDefs
+		reqBody.ToolChoice = "auto"
+	}
+
+	jsonData, err := json.Marshal(reqBody)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal request: %w", err)
+	}
+
+	p.log.Debug("Groq request: model=%s messages=%d tools=%d", p.model, len(messages), len(toolDefs))
+
+	// Retry loop
+	maxRetries := 3
+	for attempt := 0; attempt < maxRetries; attempt++ {
+		httpReq, err := http.NewRequestWithContext(ctx, "POST", apiURL, bytes.NewBuffer(jsonData))
+		if err != nil {
+			return nil, fmt.Errorf("failed to create request: %w", err)
+		}
+
+		httpReq.Header.Set("Authorization", "Bearer "+p.apiKey)
+		httpReq.Header.Set("Content-Type", "application/json")
+
+		resp, err := p.client.Do(httpReq)
+		if err != nil {
+			if attempt == maxRetries-1 {
+				return nil, fmt.Errorf("network error contacting Groq API: %w", err)
+			}
+			time.Sleep(time.Duration(1<<attempt) * time.Second)
+			continue
+		}
+
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			return nil, fmt.Errorf("failed to read response body: %w", err)
+		}
+
+		// Rate limiting
+		if resp.StatusCode == 429 {
+			if attempt == maxRetries-1 {
+				return nil, fmt.Errorf("groq API rate limited after %d retries", maxRetries)
+			}
+			p.log.Debug("Rate limited, retrying in %ds...", 1<<attempt)
+			time.Sleep(time.Duration(1<<attempt) * time.Second)
+			continue
+		}
+
+		if resp.StatusCode != 200 {
+			return nil, fmt.Errorf("groq API error (%d): %s", resp.StatusCode, string(body))
+		}
+
+		var apiResp chatResponse
+		if err := json.Unmarshal(body, &apiResp); err != nil {
+			return nil, fmt.Errorf("failed to decode response: %w", err)
+		}
+
+		if apiResp.Error != nil {
+			return nil, fmt.Errorf("groq API error: %s", apiResp.Error.Message)
+		}
+
+		if len(apiResp.Choices) == 0 {
+			return nil, fmt.Errorf("groq returned empty response")
+		}
+
+		choice := apiResp.Choices[0]
+		result := &llm.Message{
+			Role: llm.RoleAssistant,
+		}
+
+		if choice.Message.Content != nil {
+			result.Content = *choice.Message.Content
+		}
+
+		// Parse tool calls
+		if len(choice.Message.ToolCalls) > 0 {
+			result.ToolCalls = make([]llm.ToolCall, 0, len(choice.Message.ToolCalls))
+			for _, tc := range choice.Message.ToolCalls {
+				var args map[string]any
+				if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil {
+					// If we can't parse args, pass the raw string as an error
+					args = map[string]any{"_raw": tc.Function.Arguments, "_parse_error": err.Error()}
+				}
+
+				result.ToolCalls = append(result.ToolCalls, llm.ToolCall{
+					ID:        tc.ID,
+					Name:      tc.Function.Name,
+					Arguments: args,
+				})
+			}
+		}
+
+		p.log.Debug("Groq response: finish_reason=%s tool_calls=%d content_len=%d",
+			choice.FinishReason, len(result.ToolCalls), len(result.Content))
+
+		return result, nil
+	}
+
+	return nil, fmt.Errorf("groq API failed after %d retries", maxRetries)
+}
