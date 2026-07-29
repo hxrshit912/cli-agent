@@ -6,3 +6,6 @@ ai:
 agent:
   max_iterations: 25
   command_timeout: 30
+github:
+  webhook_secret: "your_webhook_secret_here"
+  webhook_port: 8080

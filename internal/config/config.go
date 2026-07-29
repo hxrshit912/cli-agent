@@ -1,6 +1,9 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
+
 	"github.com/spf13/viper"
 )
 
@@ -16,18 +19,31 @@ type AgentConfig struct {
 	CommandTimeout int `mapstructure:"command_timeout"` // seconds
 }
 
-// Config represents the full application configuration.
 type Config struct {
-	Environment string      `mapstructure:"environment"`
-	LogLevel    string      `mapstructure:"log_level"`
-	AI          AIConfig    `mapstructure:"ai"`
-	Agent       AgentConfig `mapstructure:"agent"`
+	Environment string       `mapstructure:"environment"`
+	LogLevel    string       `mapstructure:"log_level"`
+	AI          AIConfig     `mapstructure:"ai"`
+	Agent       AgentConfig  `mapstructure:"agent"`
+	Github      GithubConfig `mapstructure:"github"`
 }
 
-// LoadConfig reads configuration from the specified YAML file.
-func LoadConfig(path string) (*Config, error) {
-	viper.SetConfigFile(path)
+// GithubConfig holds the GitHub bot configuration.
+type GithubConfig struct {
+	WebhookSecret string `mapstructure:"webhook_secret"`
+	WebhookPort   int    `mapstructure:"webhook_port"`
+}
+
+// LoadConfig reads configuration from standard locations.
+func LoadConfig() (*Config, error) {
+	viper.SetConfigName("config")
 	viper.SetConfigType("yaml")
+	viper.AddConfigPath("configs/")
+	viper.AddConfigPath(".")
+
+	if home, err := os.UserHomeDir(); err == nil {
+		viper.AddConfigPath(filepath.Join(home, ".config", "nova"))
+		viper.AddConfigPath(filepath.Join(home, ".nova"))
+	}
 
 	// Defaults
 	viper.SetDefault("environment", "development")
@@ -36,6 +52,7 @@ func LoadConfig(path string) (*Config, error) {
 	viper.SetDefault("ai.model", "llama-3.3-70b-versatile")
 	viper.SetDefault("agent.max_iterations", 25)
 	viper.SetDefault("agent.command_timeout", 30)
+	viper.SetDefault("github.webhook_port", 8080)
 
 	if err := viper.ReadInConfig(); err != nil {
 		return nil, err

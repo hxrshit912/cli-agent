@@ -30,7 +30,7 @@ var rootCmd = &cobra.Command{
 		log := logger.NewLogger()
 
 		// Load configuration
-		cfg, err := config.LoadConfig("configs/config.yaml")
+		cfg, err := config.LoadConfig()
 		if err != nil {
 			log.Error("Could not load configuration: %v", err)
 			log.Info("Using defaults: groq/llama-3.3-70b-versatile, 25 iterations, 30s timeout")

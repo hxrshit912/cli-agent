@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"nova/cmd"
 
@@ -10,7 +11,11 @@ import (
 )
 
 func main() {
-	// Load environment variables from .env file if it exists
+	// Load environment variables from home directory configs or current dir
+	if home, err := os.UserHomeDir(); err == nil {
+		_ = godotenv.Load(filepath.Join(home, ".config", "nova", ".env"))
+		_ = godotenv.Load(filepath.Join(home, ".nova", ".env"))
+	}
 	_ = godotenv.Load()
 
 	// Execute root command
